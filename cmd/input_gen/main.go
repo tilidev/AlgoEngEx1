@@ -1,11 +1,21 @@
 package main
 
-import randomwriter "tilioschulze/extsort/internal/random_writer"
+import (
+	"os"
+	"strconv"
+	randomwriter "tilioschulze/extsort/internal/random_writer"
+)
 
 func main() {
-	println("Hello World!")
-	seq := randomwriter.RandomNumbers(42, 4)
-	for i := range seq {
-		println(seq[i])
+	seed, err := strconv.Atoi(os.Args[1])
+	if err != nil {
+		println(err)
+		os.Exit(1)
 	}
+	num, err := strconv.Atoi(os.Args[2])
+	if err != nil {
+		println(err)
+		os.Exit(1)
+	}
+	randomwriter.WriteFile(seed, num, "test")
 }
