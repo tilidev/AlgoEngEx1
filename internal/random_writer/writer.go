@@ -8,11 +8,11 @@ import (
 	"os"
 )
 
-func RandomNumbers(seed int, num int) []int {
+func RandomNumbers(seed int, num int, n int32) []int32 {
 	r := rand.New(rand.NewSource(int64(seed)))
-	seq := make([]int, num)
+	seq := make([]int32, num)
 	for i := range num {
-		seq[i] = r.Int()
+		seq[i] = r.Int31n(n)
 	}
 	return seq
 }
