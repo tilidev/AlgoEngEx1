@@ -42,9 +42,9 @@ func WriteRandomFile(seed int, numInts int, path string) {
 	bw.Flush()
 }
 
-/* Reads 64-bit integers to slice "to" and returns number of ints read
+/* Reads 64-bit integers to slice "to" and returns offset for next read
 */
-func ReadIntsFromFile(to []int, path string) int {
+func ReadIntsFromFile(to []int, path string, startAt int) int {
 	numInts := len(to)
 	file, err := os.Open(path)
 	if err != nil {
@@ -55,10 +55,11 @@ func ReadIntsFromFile(to []int, path string) int {
 	r := bufio.NewReaderSize(file, 64*numInts)
 	intBuf := make([]byte, 8)
 
-	count := 0
+	offset := startAt
 	for i := range to {
 		_, err := io.ReadFull(r, intBuf)
 		if err == io.EOF { // only if no bytes were read
+			offset = -1
 			break
 		}
 		if err != nil {
@@ -67,7 +68,7 @@ func ReadIntsFromFile(to []int, path string) int {
 
 		v := binary.LittleEndian.Uint64(intBuf)
 		to[i] = int(v) //TODO this might lead to unpredicted behavior when compiling on non-64-bit targets
-		count++
+		offset++
 	}
-	return count
+	return offset
 }
