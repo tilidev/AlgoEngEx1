@@ -18,7 +18,7 @@ func main() {
 		panic(err)
 	}
 	start := time.Now()
-	randomwriter.WriteFile(seed, num, "test")
+	randomwriter.WriteRandomFile(seed, num, "test")
 	elapsed := time.Since(start)
 	log.Printf("File creation took %s", elapsed)
 }

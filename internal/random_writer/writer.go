@@ -17,7 +17,7 @@ func RandomNumbers(seed int, num int, n int32) []int32 {
 	return seq
 }
 
-func WriteFile(seed int, numInts int, path string) {
+func WriteRandomFile(seed int, numInts int, path string) {
 	//initialize random state
 	r := rand.New(rand.NewSource(int64(seed)))
 
@@ -39,4 +39,8 @@ func WriteFile(seed int, numInts int, path string) {
 		if _, err := bw.Write(buf); err != nil {panic(err)}
 	}
 	bw.Flush()
+}
+
+func ReadFile(numBytes int, buf []int, path string) int {
+	return 1
 }
