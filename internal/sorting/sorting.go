@@ -1,9 +1,9 @@
 package sorting
 
 
-func MergeSort(sequence []int32) {
+func MergeSort(sequence []int) {
 	n := len(sequence)
-	tmp := make([]int32, n)
+	tmp := make([]int, n)
 
 	for blockWidth := 1; blockWidth < n; blockWidth *= 2 {
 		mergeWidth := 2 * blockWidth
@@ -20,7 +20,7 @@ func MergeSort(sequence []int32) {
 	}
 }
 
-func merge(seq []int32, startLeft int, startRight int, rightOuter int, tmp []int32) {
+func merge(seq []int, startLeft int, startRight int, rightOuter int, tmp []int) {
 	l, r, k := startLeft, startRight, 0
 	// fmt.Println(l, r, last)
 	// fmt.Println(seq[l], seq[r], seq[last])

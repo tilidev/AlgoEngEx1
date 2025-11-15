@@ -8,11 +8,11 @@ import (
 	"os"
 )
 
-func RandomNumbers(seed int, num int, n int32) []int32 {
+func RandomNumbers(seed int, num int, n int) []int {
 	r := rand.New(rand.NewSource(int64(seed)))
-	seq := make([]int32, num)
+	seq := make([]int, num)
 	for i := range num {
-		seq[i] = r.Int31n(n)
+		seq[i] = r.Intn(n)
 	}
 	return seq
 }
@@ -34,8 +34,8 @@ func WriteRandomFile(seed int, numInts int, path string) {
 
 	buf := make([]byte, 4)
 	for range numInts {
-		v := r.Int31()
-		binary.LittleEndian.PutUint32(buf, uint32(v))
+		v := r.Int63()
+		binary.LittleEndian.PutUint64(buf, uint64(v))
 		if _, err := bw.Write(buf); err != nil {panic(err)}
 	}
 	bw.Flush()

@@ -8,10 +8,10 @@ import (
 	"time"
 )
 
-func test(data []int32) {
+func test(data []int) {
 	// fmt.Println(data)
 	start:=time.Now()
-	newSlice := make([]int32, len(data))
+	newSlice := make([]int, len(data))
 	copy(newSlice, data)
 	sorting.MergeSort(data)
 	slices.Sort(newSlice)
@@ -24,7 +24,7 @@ func test(data []int32) {
 	fmt.Println("time: ", time.Since(start))
 }
 
-func testGen(seed int, l int) []int32 {
+func testGen(seed int, l int) []int {
 	data := randomwriter.RandomNumbers(seed, l, 1000000)
 	return data
 }
