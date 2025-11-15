@@ -13,17 +13,13 @@ func MergeSort(sequence []int) {
 			rightStart := leftStart + blockWidth
 			rightOuter := min(leftStart + mergeWidth, n)
 			merge(sequence, leftStart, rightStart, rightOuter, tmp)
-			// fmt.Println(tmp, "left, right, last:", leftStart, rightStart, last)
 		}
-		// fmt.Println("merged width", mergeWidth)
-		// fmt.Println("current sequence:", sequence)
 	}
 }
 
+
 func merge(seq []int, startLeft int, startRight int, rightOuter int, tmp []int) {
 	l, r, k := startLeft, startRight, 0
-	// fmt.Println(l, r, last)
-	// fmt.Println(seq[l], seq[r], seq[last])
 	for l < startRight && r < rightOuter { // loop doesn't run if computed right-start is bigger than endpoint
 		if seq[l] <= seq[r] {
 			tmp[k] = seq[l]

@@ -3,6 +3,7 @@ package randomwriter
 import (
 	"bufio"
 	"encoding/binary"
+	"io"
 	"log"
 	"math/rand"
 	"os"
@@ -32,7 +33,7 @@ func WriteRandomFile(seed int, numInts int, path string) {
 	bw := bufio.NewWriter(file)
 	println("Buffer size in bytes:", bw.Size())
 
-	buf := make([]byte, 4)
+	buf := make([]byte, 8)
 	for range numInts {
 		v := r.Int63()
 		binary.LittleEndian.PutUint64(buf, uint64(v))
@@ -41,6 +42,32 @@ func WriteRandomFile(seed int, numInts int, path string) {
 	bw.Flush()
 }
 
-func ReadFile(numBytes int, buf []int, path string) int {
-	return 1
+/* Reads 64-bit integers to slice "to" and returns number of ints read
+*/
+func ReadIntsFromFile(to []int, path string) int {
+	numInts := len(to)
+	file, err := os.Open(path)
+	if err != nil {
+		panic(err)
+	}
+	defer file.Close()
+
+	r := bufio.NewReaderSize(file, 64*numInts)
+	intBuf := make([]byte, 8)
+
+	count := 0
+	for i := range to {
+		_, err := io.ReadFull(r, intBuf)
+		if err == io.EOF { // only if no bytes were read
+			break
+		}
+		if err != nil {
+			panic(err)
+		}
+
+		v := binary.LittleEndian.Uint64(intBuf)
+		to[i] = int(v) //TODO this might lead to unpredicted behavior when compiling on non-64-bit targets
+		count++
+	}
+	return count
 }

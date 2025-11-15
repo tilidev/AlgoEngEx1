@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"os"
 	"strconv"
@@ -21,4 +22,9 @@ func main() {
 	randomwriter.WriteRandomFile(seed, num, "test")
 	elapsed := time.Since(start)
 	log.Printf("File creation took %s", elapsed)
+
+	ints := make([]int, num)
+	count := randomwriter.ReadIntsFromFile(ints, "data/random_integers")
+	if count != num {fmt.Println("Read ints not same number as file!!!!")}
+	fmt.Println(ints)
 }
