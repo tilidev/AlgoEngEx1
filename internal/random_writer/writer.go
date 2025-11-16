@@ -42,33 +42,44 @@ func WriteRandomFile(seed int, numInts int, path string) {
 	bw.Flush()
 }
 
-/* Reads 64-bit integers to slice "to" and returns offset for next read
+/* 
+Reads 64-bit integers to slice "to" and returns offset for next read.
+startAt represents the integer position starting from 0 to n-1.
+memory footprint is twice the amount of bytes of to, since buffer.
+Could be reduced with unsafe loading directly into to
 */
-func ReadIntsFromFile(to []int, path string, startAt int) int {
-	numInts := len(to)
-	file, err := os.Open(path)
-	if err != nil {
-		panic(err)
-	}
-	defer file.Close()
+func ReadIntsFromFile(to []int, path string, startAt int) (fileDone bool, offset int) {
+    numInts := len(to)
+    if numInts == 0 {
+        return false, startAt
+    }
 
-	r := bufio.NewReaderSize(file, 64*numInts)
-	intBuf := make([]byte, 8)
+    file, err := os.Open(path)
+    if err != nil {
+        panic(err)
+    }
+    defer file.Close()
 
-	offset := startAt
-	for i := range to {
-		_, err := io.ReadFull(r, intBuf)
-		if err == io.EOF { // only if no bytes were read
-			offset = -1
-			break
-		}
-		if err != nil {
-			panic(err)
-		}
+    buf := make([]byte, numInts*8)
 
-		v := binary.LittleEndian.Uint64(intBuf)
-		to[i] = int(v) //TODO this might lead to unpredicted behavior when compiling on non-64-bit targets
-		offset++
-	}
-	return offset
+    n, err := file.ReadAt(buf, int64(startAt)*8)
+    if err != nil && err != io.EOF {
+        panic(err)
+    }
+
+    readInts := n / 8
+    for i := range readInts {
+        off := i * 8
+        v := binary.LittleEndian.Uint64(buf[off : off+8])
+        to[i] = int(v)
+    }
+
+    if readInts == 0 {
+        return true, -1
+    }
+    if readInts < numInts {
+        return true, startAt + readInts
+    }
+
+    return false, startAt + readInts
 }
