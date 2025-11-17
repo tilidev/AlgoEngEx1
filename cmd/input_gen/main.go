@@ -9,6 +9,7 @@ import (
 	"time"
 )
 
+// was in early version. Currently not needed. Important stuff is in testcase and experiment folders
 func main() {
 	seed, err := strconv.Atoi(os.Args[1])
 	if err != nil {
@@ -24,7 +25,7 @@ func main() {
 	log.Printf("File creation took %s", elapsed)
 
 	ints := make([]int, num)
-	count := randomwriter.ReadIntsFromFile(ints, "data/random_integers")
+	_, count := randomwriter.ReadIntsFromFile(ints, "data/random_integers", 0)
 	if count != num {fmt.Println("Read ints not same number as file!!!!")}
 	fmt.Println(ints)
 }

@@ -58,10 +58,10 @@ func merge(seq []int, startLeft int, startRight int, rightOuter int, tmp []int) 
 	copy(seq[startLeft:(startLeft+k)], tmp[:k])
 }
 
-// --- external sort ---
+// ---- external sort ----
 
 func ExternalSort(blockSizeBytes int64, inputPath string, availableMem int64) {
-	// Phase 0: setup / sanity checks
+	// Phase 0: setup and sanity checks
 	dataTmp, err := os.CreateTemp("", "tmpInts")
 	if err != nil {
 		panic(err)
@@ -77,7 +77,7 @@ func ExternalSort(blockSizeBytes int64, inputPath string, availableMem int64) {
 	runBufferLength := memSpaceInts64 // number of ints per initial run can be tuned
 	blockLength := blockSizeBytes / 8 // ints per io block
 
-	if blockSizeBytes > availableMem/3 {
+	if blockSizeBytes > availableMem / 3 {
 		fmt.Println("Block size should be max proportional to 1/3 available mem")
 		os.Exit(1)
 	}
@@ -91,7 +91,7 @@ func ExternalSort(blockSizeBytes int64, inputPath string, availableMem int64) {
 	numRuns := 0
 	totalInts := 0
 
-	offset := 0
+	offset := 0 // integer position in file (byte positions abstracted away)
 	fileDone := false
 	for !fileDone {
 		start := offset
@@ -101,7 +101,7 @@ func ExternalSort(blockSizeBytes int64, inputPath string, availableMem int64) {
 		dur := time.Since(t0)
 		ioTimes = append(ioTimes, dur)
 
-		if fileDone && offset == -1 {
+		if fileDone && offset == -1 { //if EOF & nothing was read
 			break
 		}
 		numIntsRead := offset - start
@@ -115,15 +115,16 @@ func ExternalSort(blockSizeBytes int64, inputPath string, availableMem int64) {
 		fmt.Println(
 			"Phase 1: read", numIntsRead, "integers into runBuffer.",
 			"Corresponds to", numIntsRead*8/1024/1024, "MiB",
+			"| read time:", dur,
 		)
 
 		sortStart := time.Now()
-		slices.Sort(runBuffer[:numIntsRead])
+		slices.Sort(runBuffer[:numIntsRead]) // run is sorted here with pdqsort
 		afterSort := time.Now()
 		sortTimes = append(sortTimes, afterSort.Sub(sortStart))
 
 		t0 = time.Now() 
-		writeInts(runBuffer[:numIntsRead], tmpInts)
+		writeInts(runBuffer[:numIntsRead], tmpInts) // write sorted run to tmp file
 		dur = time.Since(t0)
 		ioTimes = append(ioTimes, dur)
 
@@ -147,11 +148,11 @@ func ExternalSort(blockSizeBytes int64, inputPath string, availableMem int64) {
 		return
 	}
 
-	// Phase 2: multi-pass 2-way merging
+	// Phase 2: 2-way merging in multiple rounds
 	fmt.Println("Starting Phase 2!")
 	startPhase2 := time.Now()
 
-	// ping-pong between tempName and inputPath
+	// switch between tempName and inputPath
 	inFile := tempName
 	outFile := inputPath
 
@@ -160,6 +161,7 @@ func ExternalSort(blockSizeBytes int64, inputPath string, availableMem int64) {
 
 	for numRuns > 1 {
 		beforeMerge := time.Now()
+		// entire pass for merging adjacent runs is done in mergeRuns()
 		numRuns = mergeRuns(
 			blockLength,
 			numRuns,
@@ -169,7 +171,7 @@ func ExternalSort(blockSizeBytes int64, inputPath string, availableMem int64) {
 			totalInts,
 		)
 		mergeTime := time.Since(beforeMerge)
-		fmt.Println("Phase 2: Merged runs in", mergeTime, numRuns, "to merge in next round")
+		fmt.Println("Phase 2: Merged runs in", mergeTime, "|", numRuns, "to merge in next round")
 		currentRunLen *= 2
 		inFile, outFile = outFile, inFile
 	}
