@@ -4,11 +4,14 @@ import (
 	"bufio"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	randomwriter "tilioschulze/extsort/internal/random_writer"
+	"time"
 )
 
+// --- in-memory iterative merge sort ---
 
 func MergeSort(sequence []int) {
 	n := len(sequence)
@@ -17,19 +20,17 @@ func MergeSort(sequence []int) {
 	for blockWidth := 1; blockWidth < n; blockWidth *= 2 {
 		mergeWidth := 2 * blockWidth
 
-		for leftStart := 0; leftStart < n - 1; leftStart += mergeWidth {
-			
+		for leftStart := 0; leftStart < n-1; leftStart += mergeWidth {
 			rightStart := leftStart + blockWidth
-			rightOuter := min(leftStart + mergeWidth, n)
+			rightOuter := min(leftStart+mergeWidth, n)
 			merge(sequence, leftStart, rightStart, rightOuter, tmp)
 		}
 	}
 }
 
-
 func merge(seq []int, startLeft int, startRight int, rightOuter int, tmp []int) {
 	l, r, k := startLeft, startRight, 0
-	for l < startRight && r < rightOuter { // loop doesn't run if computed right-start is bigger than endpoint
+	for l < startRight && r < rightOuter {
 		if seq[l] <= seq[r] {
 			tmp[k] = seq[l]
 			l++
@@ -41,140 +42,283 @@ func merge(seq []int, startLeft int, startRight int, rightOuter int, tmp []int) 
 	}
 
 	if l != startRight {
-		// fill up the rest of tmp with rest of lhs
 		rest := copy(tmp[k:], seq[l:min(startRight, rightOuter)])
 		k += rest
 	}
-	// l == startRight implies max(lhs) <= min(rhs)
 
-	// fill seq with tmp upto k, rest of seq is correctly ordered 
-	copy(seq[startLeft:(startLeft + k)], tmp[:k])
+	copy(seq[startLeft:(startLeft+k)], tmp[:k])
 }
 
+// --- external sort ---
 
 func ExternalSort(blockSizeBytes int64, inputPath string, availableMem int64) {
-	// Phase 0: setup, sanity check, e.g. availableMem proportional to 3*blockSizeBytes
+	// Phase 0: setup / sanity checks
 	dataTmp, err := os.CreateTemp("", "tmpInts")
 	if err != nil {
 		panic(err)
 	}
 	tempName := dataTmp.Name()
 	defer os.Remove(tempName)
+	// not needed after phase 1
 	defer dataTmp.Close()
 
 	tmpInts := bufio.NewWriter(dataTmp)
 
 	memSpaceInts64 := availableMem / 8
-	runBufferLength := memSpaceInts64 / 2 // conservative memory usage
-	blockLength := blockSizeBytes / 8
-	if blockSizeBytes > availableMem / 3 {
-		fmt.Println("Block size should be proportional to 1/3 of available memory")
+	runBufferLength := memSpaceInts64 / 2 // number of ints per initial run (conservative)
+	blockLength := blockSizeBytes / 8     // ints per I/O block
+
+	if blockSizeBytes > availableMem/3 {
+		fmt.Println("Block size should be max proportional to 1/3 available mem")
 		os.Exit(1)
 	}
-	
-	// Phase 1: partitioning and sorting
+
+	// Phase 1: partitioning input into sorted runs written to temp file
+	fmt.Println("Starting external sort phase 1!")
+	start := time.Now()
+
 	runBuffer := make([]int, runBufferLength)
 	numRuns := 0
+	totalInts := 0
 
 	offset := 0
 	fileDone := false
 	for !fileDone {
-		// populate runBuffer with integers from file
 		start := offset
 		fileDone, offset = randomwriter.ReadIntsFromFile(runBuffer, inputPath, offset)
+		if fileDone && offset == -1 {
+			break
+		}
 		numIntsRead := offset - start
-		numRuns += 1
+		if numIntsRead == 0 {
+			break
+		}
 
-		// sort run using standard lib (pattern-defeating quicksort)
+		numRuns++
+		totalInts += numIntsRead
+
+		fmt.Println("Phase 1: read", numIntsRead, "integers into runBuffer")
 		slices.Sort(runBuffer[:numIntsRead])
-
-		// write sorted run to tmpFile
 		writeInts(runBuffer[:numIntsRead], tmpInts)
+		fmt.Println("Phase 1: sorted and wrote integers to temporary file")
 	}
 
-	// Phase 2: 2-way-merging of tmp file to input file
-	// outer outer loop: while numRuns > 0, merge runs
-	// outer loop: begin with first two runs (0, 1) and iterate using nextRun = max(i, j) + 1 if depleted
-	// inner loop: 	2-way merge, load block for each run, compare ascending and merge into outBuffer
-	//				if block depleted, get next 
-	for numRuns > 1 { // if 1, everything is sorted
-		numRuns = mergeRuns(blockLength, numRuns, tempName, runBufferLength, inputPath)
+	if err := tmpInts.Flush(); err != nil {
+		panic(err)
+	}
+	if err := dataTmp.Sync(); err != nil {
+		panic(err)
+	}
+
+	if numRuns == 0 {
+		// nothing to sort
+		return
+	}
+
+	// Phase 2: multi-pass 2-way merging
+	fmt.Println("Starting Phase 2!")
+	startPhase2 := time.Now()
+
+	// ping-pong between tempName and inputPath
+	inFile := tempName
+	outFile := inputPath
+
+	// current run length in ints (doubles each pass)
+	currentRunLen := int(runBufferLength)
+
+	for numRuns > 1 {
+		numRuns = mergeRuns(
+			blockLength,
+			numRuns,
+			inFile,
+			currentRunLen,
+			outFile,
+			totalInts,
+		)
+		currentRunLen *= 2
+		inFile, outFile = outFile, inFile
+	}
+
+	fmt.Println("Done with merging!")
+	fmt.Println("Time elapsed phase 2:", time.Since(startPhase2))
+	fmt.Println("Total time elapsed for external sort:", time.Since(start))
+
+	// After the loop, the final sorted data is in inFile.
+	// If that's not inputPath, copy it back.
+	if inFile != inputPath {
+		if err := copyFile(inFile, inputPath); err != nil {
+			panic(err)
+		}
 	}
 }
 
-// merges all runs of #runBufferLength ints from file tempName
-func mergeRuns(blockLength int64, numRuns int, tempName string, runBufferLength int64, writePath string) (remainingRuns int) {
-	runIdxA, runIdxB := 0, 1
-	blockA := make([]int, blockLength)
-	blockB := make([]int, blockLength)
-	mergeBlock := make([]int, blockLength)
+// merges all runs (each of length up to runLen ints) from inPath into outPath
+// using 2-way merging; returns new number of runs after this pass
+func mergeRuns(blockLength int64, numRuns int, inPath string, runLen int, outPath string, totalInts int) (remainingRuns int) {
+	blockLen := int(blockLength)
+	if blockLen <= 0 {
+		panic("blockLength must be > 0")
+	}
 
-	file, err := os.Create(writePath)
+	blockA := make([]int, blockLen)
+	blockB := make([]int, blockLen)
+	mergeBlock := make([]int, blockLen)
+
+	outFile, err := os.Create(outPath)
 	if err != nil {
 		panic(err)
 	}
-	oW := bufio.NewWriter(file)
-	
-	depletedA, depletedB := false, false
-	// loop through runs
-	a, b, mergeIdx := 0, 0, 0
-	for runIdxA < numRuns && runIdxB < numRuns { // should be same as checking if file is depleted CHANGE CONDITION
-	// for !(depletedA || depletedB) {	
-		// LOAD FIRST BLOCK from runs A and B
-		endRunA := (runIdxA+1)*int(runBufferLength)
-		endRunB := (runIdxB+1)*int(runBufferLength)
+	defer outFile.Close()
 
-		offsetBlockA := runIdxA * int(blockLength)
-		offsetBlockB := runIdxB * int(blockLength)
-		depletedA, offsetBlockA = randomwriter.ReadIntsFromFile(blockA, tempName, offsetBlockA)
-		depletedB, offsetBlockB = randomwriter.ReadIntsFromFile(blockB, tempName, offsetBlockB)
-		boundBlockA := min(offsetBlockA, (runIdxA+1)*int(runBufferLength)) //file depleted => offset, short block: (idx+1)*length
-		boundBlockB := min(offsetBlockB, (runIdxB+1)*int(runBufferLength))
+	oW := bufio.NewWriter(outFile)
+	defer func() {
+		if err := oW.Flush(); err != nil {
+			panic(err)
+		}
+	}()
 
-		// actual merging logic here:
-		// TODO inner loop
-		for {
-			if blockA[a] <= blockB[b] {
-				mergeBlock[mergeIdx] = blockA[a]
-				a++
-				mergeIdx++
-			} else {
-				mergeBlock[mergeIdx] = blockB[b]
-				b++
-				mergeIdx++
-			}
-			// check & reset indices, load blocks, write mergeBlock and reset mergeIdx
-			if mergeIdx == int(runBufferLength) {
-				// write mergeBlock to file and reset merge blcok index
-				writeInts(mergeBlock, oW)
-				mergeIdx = 0
-			}
-			if a == endRunA {
-				runIdxA += 2
-			}
-			if a == boundBlockA {
-				// load next block
-				a = 0				
-			}
-			if b == endRunB {
-				runIdxB += 2
-			}
-			if b == boundBlockB {
-				b = 0
-			}
+	remainingRuns = 0
+
+	for runIdxA := 0; runIdxA < numRuns; runIdxA += 2 {
+		runStartA := runIdxA * runLen
+		runEndA := min(runStartA+runLen, totalInts)
+
+		if runIdxA+1 >= numRuns {
+			// odd last run => copy to input file
+			copyRun(inPath, oW, runStartA, runEndA, blockA)
+			remainingRuns++
+			break
 		}
 
-	}
+		runStartB := (runIdxA + 1) * runLen
+		runEndB := min(runStartB+runLen, totalInts)
 
-	if depletedA {
-		// handle filling with rest of blockB
+		mergeTwoRuns(
+			inPath, oW,
+			blockA, blockB, mergeBlock,
+			runStartA, runEndA,
+			runStartB, runEndB,
+			blockLen,
+		)
+		remainingRuns++
 	}
-	if depletedB {
-		// handle filling with rest of blockA
-	}
+	fmt.Println("Merged adjacent runs,", remainingRuns, "to merge in next round")
+
 	return remainingRuns
 }
 
+// mergeTwoRuns merges [runStartA, runEndA) and [runStartB, runEndB)
+// (global integer indices) from inPath into outWriter using blocks.
+func mergeTwoRuns(
+	inPath string,
+	outWriter *bufio.Writer,
+	blockA, blockB, mergeBlock []int,
+	runStartA, runEndA, runStartB, runEndB int, // these are global int indices (integer starting positions in file)
+	blockLen int,
+) {
+	cursorA := runStartA
+	cursorB := runStartB
+
+	fillA, fillB := 0, 0 // amount of integers read to block
+	iA, iB := 0, 0 // local block indices
+
+	loadBlockA := func() {
+		if cursorA >= runEndA {
+			fillA = 0
+			iA = 0
+			return
+		}
+		maxToRead := min(blockLen, runEndA-cursorA)
+		old := cursorA
+		_, cursorA = randomwriter.ReadIntsFromFile(blockA[:maxToRead], inPath, cursorA)
+		fillA = cursorA - old
+		iA = 0
+	}
+
+	loadBlockB := func() {
+		if cursorB >= runEndB {
+			fillB = 0
+			iB = 0
+			return
+		}
+		maxToRead := min(blockLen, runEndB-cursorB)
+		old := cursorB
+		_, cursorB = randomwriter.ReadIntsFromFile(blockB[:maxToRead], inPath, cursorB)
+		fillB = cursorB - old
+		iB = 0
+	}
+
+	loadBlockA()
+	loadBlockB()
+
+	m := 0 // idx for mergeBlock
+
+	flushMergeBlock := func() {
+		if m == 0 {
+			return
+		}
+		writeInts(mergeBlock[:m], outWriter)
+		m = 0
+	}
+
+	// core merging logic
+	for fillA > 0 || fillB > 0 {
+		// choose source
+		if fillA > 0 && fillB > 0 {
+			if blockA[iA] <= blockB[iB] {
+				mergeBlock[m] = blockA[iA]
+				iA++
+				if iA == fillA {
+					loadBlockA()
+				}
+			} else {
+				mergeBlock[m] = blockB[iB]
+				iB++
+				if iB == fillB {
+					loadBlockB()
+				}
+			}
+		} else if fillA > 0 {
+			mergeBlock[m] = blockA[iA]
+			iA++
+			if iA == fillA {
+				loadBlockA()
+			}
+		} else { // fillB > 0
+			mergeBlock[m] = blockB[iB]
+			iB++
+			if iB == fillB {
+				loadBlockB()
+			}
+		}
+
+		m++
+		if m == blockLen {
+			flushMergeBlock()
+		}
+	}
+
+	flushMergeBlock()
+}
+
+// copyRun copies [runStart, runEnd) (global integer indices) from inPath to outWriter using blockBuf.
+func copyRun(inPath string, outWriter *bufio.Writer, runStart, runEnd int, blockBuf []int) {
+	cursor := runStart
+	remaining := runEnd - runStart
+	blockLen := len(blockBuf)
+
+	for remaining > 0 {
+		maxToRead := min(blockLen, remaining)
+		old := cursor
+		_, cursor = randomwriter.ReadIntsFromFile(blockBuf[:maxToRead], inPath, cursor)
+		got := cursor - old
+		if got == 0 {
+			break
+		}
+		writeInts(blockBuf[:got], outWriter)
+		remaining -= got
+	}
+}
 
 func writeInts(fromSlice []int, outWriter *bufio.Writer) {
 	byteIntBuf := make([]byte, 8)
@@ -184,5 +328,51 @@ func writeInts(fromSlice []int, outWriter *bufio.Writer) {
 			panic(err)
 		}
 	}
-	outWriter.Flush()
+}
+
+// optional: used when ping-ponging ends with sorted data in tempName
+func copyFile(srcPath, dstPath string) error {
+	src, err := os.Open(srcPath)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+
+	dst, err := os.Create(dstPath)
+	if err != nil {
+		return err
+	}
+	defer dst.Close()
+
+	_, err = io.Copy(dst, src)
+	return err
+}
+
+// verify the integers in file are sorted in ascending order
+func VerifyFileSorted(path string) {
+	fileDone := false
+	buf := make([]int, 1<<27) //MiB of 64-bit ints
+	var currInt = -1
+	count := 0
+	offset := 0
+
+	for !fileDone {
+		fileDone, offset = randomwriter.ReadIntsFromFile(buf, path, count)
+		if offset == -1 {
+			break
+		}
+
+		for i := 0; i < offset - count; i++ {
+			if currInt <= buf[i] {
+				currInt = buf[i]
+			} else {
+				fmt.Println("Sequence not correctly ordered at integerIdx", i)
+				fmt.Println(currInt, buf[i])
+				os.Exit(2)
+			}
+		}
+		count = offset
+
+	}
+	fmt.Println("Sorted Sequence Verified:", count, "integers correctly ordered")
 }
