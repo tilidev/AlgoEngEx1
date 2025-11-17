@@ -98,9 +98,12 @@ func ExternalSort(blockSizeBytes int64, inputPath string, availableMem int64) {
 		totalInts += numIntsRead
 
 		fmt.Println("Phase 1: read", numIntsRead, "integers into runBuffer")
+		sortStart := time.Now()
 		slices.Sort(runBuffer[:numIntsRead])
+		afterSort := time.Now()
 		writeInts(runBuffer[:numIntsRead], tmpInts)
-		fmt.Println("Phase 1: sorted and wrote integers to temporary file")
+		writeTime := time.Since(afterSort)
+		fmt.Println("Phase 1: sorted and wrote integers to temporary file", "| sort time:", afterSort.Sub(sortStart),"write time:", writeTime)
 	}
 
 	if err := tmpInts.Flush(); err != nil {
