@@ -31,7 +31,7 @@ func WriteRandomFile(seed int, numInts int, path string) {
 
 	//stream to file
 	bw := bufio.NewWriter(file)
-	println("Buffer size in bytes:", bw.Size())
+	// println("Buffer size in bytes:", bw.Size())
 
 	buf := make([]byte, 8)
 	for range numInts {

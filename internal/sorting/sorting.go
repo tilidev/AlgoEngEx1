@@ -11,6 +11,15 @@ import (
 	"time"
 )
 
+// helper for durations
+func SumDurations(durations []time.Duration) time.Duration {
+    var total time.Duration
+    for _, d := range durations {
+        total += d
+    }
+    return total
+}
+
 // --- in-memory iterative merge sort ---
 
 func MergeSort(sequence []int) {
@@ -65,8 +74,8 @@ func ExternalSort(blockSizeBytes int64, inputPath string, availableMem int64) {
 	tmpInts := bufio.NewWriter(dataTmp)
 
 	memSpaceInts64 := availableMem / 8
-	runBufferLength := memSpaceInts64 / 2 // number of ints per initial run (conservative)
-	blockLength := blockSizeBytes / 8     // ints per I/O block
+	runBufferLength := memSpaceInts64 // number of ints per initial run can be tuned
+	blockLength := blockSizeBytes / 8 // ints per io block
 
 	if blockSizeBytes > availableMem/3 {
 		fmt.Println("Block size should be max proportional to 1/3 available mem")
@@ -75,6 +84,7 @@ func ExternalSort(blockSizeBytes int64, inputPath string, availableMem int64) {
 
 	// Phase 1: partitioning input into sorted runs written to temp file
 	fmt.Println("Starting external sort phase 1!")
+	ioTimes, sortTimes := make([]time.Duration, 100), make([]time.Duration, 100)
 	start := time.Now()
 
 	runBuffer := make([]int, runBufferLength)
@@ -85,7 +95,12 @@ func ExternalSort(blockSizeBytes int64, inputPath string, availableMem int64) {
 	fileDone := false
 	for !fileDone {
 		start := offset
+		
+		t0 := time.Now()
 		fileDone, offset = randomwriter.ReadIntsFromFile(runBuffer, inputPath, offset)
+		dur := time.Since(t0)
+		ioTimes = append(ioTimes, dur)
+
 		if fileDone && offset == -1 {
 			break
 		}
@@ -97,13 +112,27 @@ func ExternalSort(blockSizeBytes int64, inputPath string, availableMem int64) {
 		numRuns++
 		totalInts += numIntsRead
 
-		fmt.Println("Phase 1: read", numIntsRead, "integers into runBuffer")
+		fmt.Println(
+			"Phase 1: read", numIntsRead, "integers into runBuffer.",
+			"Corresponds to", numIntsRead*8/1024/1024, "MiB",
+		)
+
 		sortStart := time.Now()
 		slices.Sort(runBuffer[:numIntsRead])
 		afterSort := time.Now()
+		sortTimes = append(sortTimes, afterSort.Sub(sortStart))
+
+		t0 = time.Now() 
 		writeInts(runBuffer[:numIntsRead], tmpInts)
+		dur = time.Since(t0)
+		ioTimes = append(ioTimes, dur)
+
 		writeTime := time.Since(afterSort)
-		fmt.Println("Phase 1: sorted and wrote integers to temporary file", "| sort time:", afterSort.Sub(sortStart),"write time:", writeTime)
+		fmt.Println(
+			"Phase 1: sorted and wrote integers to temporary file",
+			"| sort time:", afterSort.Sub(sortStart),
+			"write time:", writeTime,
+		)
 	}
 
 	if err := tmpInts.Flush(); err != nil {
@@ -130,6 +159,7 @@ func ExternalSort(blockSizeBytes int64, inputPath string, availableMem int64) {
 	currentRunLen := int(runBufferLength)
 
 	for numRuns > 1 {
+		beforeMerge := time.Now()
 		numRuns = mergeRuns(
 			blockLength,
 			numRuns,
@@ -138,11 +168,17 @@ func ExternalSort(blockSizeBytes int64, inputPath string, availableMem int64) {
 			outFile,
 			totalInts,
 		)
+		mergeTime := time.Since(beforeMerge)
+		fmt.Println("Phase 2: Merged runs in", mergeTime, numRuns, "to merge in next round")
 		currentRunLen *= 2
 		inFile, outFile = outFile, inFile
 	}
 
 	fmt.Println("Done with merging!")
+	fmt.Println("\nSUMMARY:")
+	fmt.Println("BlockSize in MiB:", blockSizeBytes/1024/1024, "Memory in MiB:", availableMem/1024/1024)
+	fmt.Println("Time elapsed phase 1:", startPhase2.Sub(start))
+	fmt.Println("--- Time spent on IO:", SumDurations(ioTimes), "& on sorting:", SumDurations(sortTimes))
 	fmt.Println("Time elapsed phase 2:", time.Since(startPhase2))
 	fmt.Println("Total time elapsed for external sort:", time.Since(start))
 
@@ -205,7 +241,6 @@ func mergeRuns(blockLength int64, numRuns int, inPath string, runLen int, outPat
 		)
 		remainingRuns++
 	}
-	fmt.Println("Merged adjacent runs,", remainingRuns, "to merge in next round")
 
 	return remainingRuns
 }
@@ -333,7 +368,7 @@ func writeInts(fromSlice []int, outWriter *bufio.Writer) {
 	}
 }
 
-// optional: used when ping-ponging ends with sorted data in tempName
+// for when ping-ponging ends with sorted data in tempName isntead of input file
 func copyFile(srcPath, dstPath string) error {
 	src, err := os.Open(srcPath)
 	if err != nil {
