@@ -34,8 +34,8 @@ func testcaseMergeSort() {
 }
 
 func main() {
-	testcaseMergeSort()
-	fmt.Println("-----------")
 	testcaseExtSort()
 	sorting.VerifyFileSorted("data/random_integers")
+	fmt.Println("-----------")
+	testcaseMergeSort()
 }
